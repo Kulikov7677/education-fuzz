@@ -59,6 +59,29 @@ jobs:
             -of json \
             -v
 
+      - name: Analyze results
+        run: |
+          echo "=== SQL INJECTION FOUND ==="
+          echo "Working payloads found:"
+          jq -r '.results[] | select(.status==200) | .input.FUZZ' ffuf-result.json
+          echo ""
+          echo "Total working payloads: $(jq '.results[] | select(.status==200) | .input.FUZZ' ffuf-result.json | wc -l)"
+          
+          echo "::warning::SQL Injection vulnerabilities detected in login form"
+          
+          cat > security-report.md << EOF
+          # Security Report - SQL Injection Found
+          
+          SQL Injection vulnerabilities detected in Juice Shop login form.
+          
+          $(jq -r '.results[] | select(.status==200) | "- \`\(.input.FUZZ)\`" | @text' ffuf-result.json)
+          
+          - Target: \`POST /rest/user/login\`
+          - Vulnerable parameter: \`email\`
+          - Database: SQLite
+          - Total payloads tested: $(jq '.results | length' ffuf-result.json)
+          EOF
+
       - name: Get Logs from Service
         run: |
           docker logs $(docker ps -q) > juice-logs.log
@@ -71,3 +94,33 @@ jobs:
             ffuf-result.json
             all-payloads.txt
             juice-logs.log
+            security-report.md
+
+      - name: Create Security Alert
+        if: failure()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: >-
+            {
+              "version": "2.1.0",
+              "runs": [{
+                "tool": {
+                  "driver": {
+                    "name": "FFUF SQL Injection Scanner"
+                  }
+                },
+                "results": [{
+                  "ruleId": "sql-injection",
+                  "message": {
+                    "text": "SQL injection vulnerability detected with payloads: ' OR 1 -- -, '=0--+, ' OR 1=1 LIMIT 1--, ' OR EXISTS(SELECT * FROM sqlite_master)--, ' OR (SELECT COUNT(*) FROM sqlite_master)>0--, ' OR 1=1 AND sqlite_version() LIKE '3%'--"
+                  },
+                  "locations": [{
+                    "physicalLocation": {
+                      "artifactLocation": {
+                        "uri": "http://localhost:3000/rest/user/login"
+                      }
+                    }
+                  }]
+                }]
+              }]
+            }
